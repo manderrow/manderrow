@@ -13,8 +13,8 @@
             .hash = "dll_proxy-0.0.0-WDnwszY2AABSFMUYuIZB-R_fvgWOIiBECnHVYJEJsAd8",
         },
         .wine_host_dlfcn = .{
-            .url = "git+https://github.com/manderrow/wine-host-dlfcn#246f645a7378d1f455dca3b061acfdb25c4186d0",
-            .hash = "wine_host_dlfcn-0.0.0-853HMQQcAADmB8FXTbt8z0KNE2q_ehxz0WjIQRF5KlKK",
+            .url = "git+https://github.com/manderrow/wine-host-dlfcn#66a9f787fbbfa610e4c7c36c51d98657ee78b81b",
+            .hash = "wine_host_dlfcn-0.0.0-853HMdUdAAApVFwzRf0fq2SBK1pdjZvheoWikUYEx1Xz",
         },
     },
 
