@@ -48,7 +48,7 @@ bincode = "2"
 rkyv = { version = "0.8.10", features = ["smol_str-0_3", "uuid-1"] }
 rkyv_intern = { git = "https://github.com/mpfaff/rkyv_intern", version = "0.1.0" }
 
-vdf = { package = "vdf", git = "https://git.pfaff.dev/michael/starling" }
+vdf = { package = "vdf", git = "https://codeberg.org/mpfaff/starling" }
 
 # general
 anyhow = "1"
@@ -80,7 +80,7 @@ uuid = { version = "1.11.0", features = ["serde"] }
 
 # os, io, networking
 fs4 = { version = "0.13.1", default-features = false, features = ["tokio"] }
-get-locale = { git = "https://git.pfaff.dev/michael/get-locale.rs", version = "0.1.0" }
+get-locale = { git = "https://codeberg.org/mpfaff/get-locale.rs", version = "0.1.0" }
 reqwest = { version = "0.12.12", features = ["stream"] }
 tempfile = "3.14.0"
 walkdir = "2.5.0"

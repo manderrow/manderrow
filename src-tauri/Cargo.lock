@@ -1538,7 +1538,7 @@ dependencies = [
 [[package]]
 name = "get-locale"
 version = "0.1.0"
-source = "git+https://git.pfaff.dev/michael/get-locale.rs#125c9616a86f13c03f7f42615aa25601a648b947"
+source = "git+https://codeberg.org/mpfaff/get-locale.rs#125c9616a86f13c03f7f42615aa25601a648b947"
 dependencies = [
  "core-foundation 0.10.1",
  "core-foundation-sys",
@@ -5798,7 +5798,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 [[package]]
 name = "vdf"
 version = "0.1.0"
-source = "git+https://git.pfaff.dev/michael/starling#09b7c9fc86e0f821a3b7a8461985e3bffcb29480"
+source = "git+https://codeberg.org/mpfaff/starling#09b7c9fc86e0f821a3b7a8461985e3bffcb29480"
 dependencies = [
  "miette",
  "thiserror 2.0.17",
