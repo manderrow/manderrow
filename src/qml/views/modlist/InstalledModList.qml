@@ -13,16 +13,21 @@ Item {
     /// The available updates: `[{ newMod, oldVersionNumber }]`, where `newMod` is the summary of a
     /// mod whose latest version isn't the one installed.
     property var updates: []
+    /// The ModProblems of the installed mods' listings in the mod index, by mod id: those that
+    /// it no longer lists as they're installed, or lists as deprecated.
+    property var listingProblems: ({})
     property bool updatesLoading: false
     property Task checkUpdatesTask: null
     property int _updatesGeneration: 0
 
-    /// Looks for updates to the installed mods. With `refresh`, the mod index is refetched first.
+    /// Looks for updates to the installed mods, and for problems with their listings. With
+    /// `refresh`, the mod index is refetched first.
     function checkUpdates(refresh: bool): var {
         const generation = ++_updatesGeneration;
         const profile = root.profile;
         if (!profile || profile.mods.length === 0) {
             updates = [];
+            listingProblems = {};
             updatesLoading = false;
             return Promise.resolve();
         }
@@ -32,12 +37,19 @@ Item {
         return Async.co(function* () {
             yield fetch;
             const newMods = yield profile.findUpdates();
+            const problems = yield profile.findProblems();
             if (!root || generation !== root._updatesGeneration)
                 return;
             root.updates = newMods.map(newMod => ({
                         newMod,
                         oldVersionNumber: profile.installedMod(newMod.owner, newMod.name).version.versionNumber
                     }));
+            const byMod = {};
+            for (const problem of problems) {
+                const id = ModText.id(problem);
+                byMod[id] = (byMod[id] ?? []).concat([problem]);
+            }
+            root.listingProblems = byMod;
             root.updatesLoading = false;
         }).catch(e => {
             if (!root)
@@ -46,6 +58,16 @@ Item {
                 root.updatesLoading = false;
             throw e;
         });
+    }
+
+    /// Opens the dialog to install a mod from a package's file, which `url` fills in if it isn't
+    /// empty.
+    function installFile(url: string) {
+        localModDialog.active = true;
+        const dialog = localModDialog.popup as LocalModDialog;
+        if (url !== "")
+            dialog.path = dialog.localPath(url);
+        localModDialog.open();
     }
 
     Connections {
@@ -79,21 +101,33 @@ Item {
             font.family: Theme.font
             font.pixelSize: Theme.rem
         }
-        Btn {
+        RowLayout {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 0.5 * Theme.rem
-            variant: "primary"
-            text: Strings.modlist.installed.browse_btn
-            onClicked: Router.setSearch({ "profile-tab": "mod-search" })
+            spacing: 0.5 * Theme.rem
+
+            Btn {
+                variant: "primary"
+                text: Strings.modlist.installed.browse_btn
+                onClicked: Router.setSearch({ "profile-tab": "mod-search" })
+            }
+            Btn {
+                variant: "ghost"
+                iconName: "file-input"
+                text: Strings.modlist.installed.install_file_btn
+                onClicked: root.installFile("")
+            }
         }
     }
 
     ModListView {
+        id: modListView
         visible: root.installed.length !== 0
         anchors.fill: parent
         game: root.game
         profile: root.profile
         multiselect: true
+        listingProblems: root.listingProblems
         refresh: () => root.profile ? root.profile.refreshMods() : undefined
         // TODO: implement filter and sort
         fetcher: {
@@ -107,46 +141,96 @@ Item {
 
         // their labels wrap when the line is short of space, as on the web
         trailingControls: Component {
-            Item {
-                readonly property real minimumWidth: root.updates.length > 0 ? updatesBtn.minimumWidth : checkBtn.minimumWidth
+            RowLayout {
+                readonly property real minimumWidth: fileBtn.implicitWidth + spacing + updateControls.minimumWidth
 
-                implicitWidth: root.updates.length > 0 ? updatesBtn.implicitWidth : checkBtn.implicitWidth
-                implicitHeight: root.updates.length > 0 ? updatesBtn.implicitHeight : checkBtn.implicitHeight
-
-                AsyncButton {
-                    id: checkBtn
-                    visible: root.updates.length === 0
-                    width: parent.width
-                    btn.wrapText: true
-                    variant: "ghost"
-                    iconName: "refresh-cw"
-                    text: Strings.modlist.installed.check_updates_btn
-                    externalBusy: root.updatesLoading
-                    progressMode: "external"
-                    externalTask: root.checkUpdatesTask
-                    action: () => root.checkUpdates(true)
-                }
+                spacing: 0.5 * Theme.rem
 
                 Btn {
-                    id: updatesBtn
-                    visible: root.updates.length > 0
-                    width: parent.width
-                    wrapText: true
-                    variant: "primary"
-                    iconName: "circle-arrow-up"
-                    iconFilled: true
-                    text: Strings.modlist.installed.updates_available_btn
-                    onClicked: updater.open()
+                    id: fileBtn
+                    Layout.fillHeight: true
+                    variant: "ghost"
+                    iconName: "file-input"
+                    horizontalPadding: 0.6 * fontSize
+                    tooltip: Strings.modlist.installed.install_file_btn
+                    onClicked: root.installFile("")
                 }
 
-                PopupLoader {
-                    id: updater
-                    sourceComponent: UpdaterDialog {
-                        objectName: "updaterDialog"
-                        updates: root.updates
+                Item {
+                    id: updateControls
+
+                    readonly property real minimumWidth: root.updates.length > 0 ? updatesBtn.minimumWidth : checkBtn.minimumWidth
+
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: minimumWidth
+                    Layout.preferredWidth: implicitWidth
+                    implicitWidth: root.updates.length > 0 ? updatesBtn.implicitWidth : checkBtn.implicitWidth
+                    implicitHeight: root.updates.length > 0 ? updatesBtn.implicitHeight : checkBtn.implicitHeight
+
+                    AsyncButton {
+                        id: checkBtn
+                        visible: root.updates.length === 0
+                        width: parent.width
+                        btn.wrapText: true
+                        variant: "ghost"
+                        iconName: "refresh-cw"
+                        text: Strings.modlist.installed.check_updates_btn
+                        externalBusy: root.updatesLoading
+                        progressMode: "external"
+                        externalTask: root.checkUpdatesTask
+                        action: () => root.checkUpdates(true)
+                    }
+
+                    Btn {
+                        id: updatesBtn
+                        visible: root.updates.length > 0
+                        width: parent.width
+                        wrapText: true
+                        variant: "primary"
+                        iconName: "circle-arrow-up"
+                        iconFilled: true
+                        text: Strings.modlist.installed.updates_available_btn
+                        onClicked: updater.open()
+                    }
+
+                    PopupLoader {
+                        id: updater
+                        sourceComponent: UpdaterDialog {
+                            objectName: "updaterDialog"
+                            updates: root.updates
+                            planner: modListView.planner
+                        }
                     }
                 }
             }
+        }
+    }
+
+    // a package dropped onto the list is installed from its file
+    DropArea {
+        id: drop
+        anchors.fill: parent
+        keys: ["text/uri-list"]
+        onDropped: event => {
+            if (event.hasUrls)
+                root.installFile(event.urls[0].toString());
+        }
+
+        Rectangle {
+            visible: drop.containsDrag
+            anchors.fill: parent
+            radius: 0.5 * Theme.rem
+            color: Theme.alpha(Theme.primary50, 0.1)
+            border.color: Theme.primary50
+            border.width: Ui.snapBorder(2)
+        }
+    }
+
+    PopupLoader {
+        id: localModDialog
+        sourceComponent: LocalModDialog {
+            objectName: "localModDialog"
+            planner: modListView.planner
         }
     }
 }

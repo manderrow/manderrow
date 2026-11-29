@@ -200,6 +200,20 @@ impl Version {
     }
 }
 
+/// Versions are ordered by their components. The packed representation is not: it puts the
+/// components' digits together, so `1.10.0` packs to less than `1.9.10`.
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.components().cmp(&other.components())
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 pub struct VersionResolver {
     pos: FixedUsize,
 }
@@ -464,6 +478,35 @@ mod tests {
         case(31251241231, 0, 0);
         case(69, 201, 131125);
         case(999_999_999_999, 9, 9);
+    }
+
+    #[test]
+    fn test_ordering() {
+        #[track_caller]
+        fn version(s: &str) -> Version {
+            Version::from_str(s).unwrap()
+        }
+        let ascending = [
+            "0.0.0",
+            "0.0.1",
+            "0.0.10",
+            "0.1.0",
+            "0.9.10",
+            "0.10.0",
+            "1.0.0",
+            "1.9.10",
+            "1.10.0",
+            "2.0.0",
+            "10.0.0",
+            // out-of-line
+            "31251241231.0.0",
+            "999999999999.9.9",
+        ];
+        for (i, a) in ascending.iter().enumerate() {
+            for (j, b) in ascending.iter().enumerate() {
+                assert_eq!(version(a).cmp(&version(b)), i.cmp(&j), "{a} <=> {b}");
+            }
+        }
     }
 
     #[test]

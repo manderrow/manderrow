@@ -13,6 +13,10 @@ Item {
     /// `[{ owner, name, version }]`
     property var mods: []
     property Profile profile: null
+    /// Makes the changes to the profile's mods.
+    property Planner planner: null
+    /// The ids of the selected mods, as plans take them.
+    readonly property var ids: mods.map(id => ModText.id(id))
 
     signal removeRequested(var mod)
     signal cancelRequested
@@ -388,18 +392,32 @@ Item {
                 radius: 6
                 horizontalPadding: 0.5 * Theme.rem
             }
+            /// Makes changes to the selected mods, planned by `plan(profile, ids)`.
+            component PlanAction: AsyncButton {
+                id: planAction
+                property var plan: function () {}
+                width: actions.buttonWidth
+                enabled: bulk.planner !== null
+                btn.radius: 6
+                btn.horizontalPadding: 0.5 * Theme.rem
+                action: () => bulk.planner.run(planAction.plan(bulk.planner.profile, bulk.ids), null)
+            }
 
-            Action {
+            PlanAction {
                 text: Strings.modlist.installed.enable_all
+                plan: (profile, ids) => profile.planEnable(ids)
             }
-            Action {
+            PlanAction {
                 text: Strings.modlist.installed.disable_all
+                plan: (profile, ids) => profile.planDisable(ids)
             }
-            Action {
+            PlanAction {
                 text: Strings.modlist.installed.delete_all
+                plan: (profile, ids) => profile.planRemove(ids)
             }
-            Action {
+            PlanAction {
                 text: Strings.modlist.installed.update_all
+                plan: (profile, ids) => profile.planUpdate(ids)
             }
             Action {
                 text: Strings.global.phrases.cancel

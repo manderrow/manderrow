@@ -4,17 +4,26 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Manderrow
 
-// Lets the user choose mods to update, ported from Updater.tsx.
+// Lets the user choose mods to update, ported from Updater.tsx, and updates them through the
+// Planner, which asks first when that changes other mods too.
 Dialog {
     id: dialog
 
     /// `[{ newMod, oldVersionNumber }]`, where `newMod` is the summary of a mod whose latest version
     /// isn't the one installed
     property var updates: []
+    /// Updates the mods.
+    property Planner planner: null
     /// Indices into `updates` of the mods selected for updating.
     property var selected: ({})
+    property string search: ""
 
     readonly property int selectedCount: Object.keys(selected).length
+    /// The updates matching the search, which the list shows, with their indices into `updates`.
+    readonly property var shownUpdates: updates.map((update, index) => ({
+                update,
+                index
+            })).filter(({ update }) => `${update.newMod.owner} ${update.newMod.name}`.toLowerCase().includes(search.toLowerCase()))
 
     maxWidth: 600
     padding: 0.75 * Theme.rem
@@ -87,6 +96,7 @@ Dialog {
                     }
                     Field {
                         placeholderText: Strings.global.phrases.search
+                        onTextChanged: dialog.search = text
                     }
                 }
 
@@ -110,14 +120,17 @@ Dialog {
                     FocusGroup {
                         view: list
                     }
-                    model: dialog.updates
+                    model: dialog.shownUpdates
 
                     delegate: Rectangle {
                         id: entry
 
                         required property var modelData
                         required property int index
-                        readonly property bool isLast: index === dialog.updates.length - 1
+                        readonly property bool isLast: index === dialog.shownUpdates.length - 1
+                        /// The update's index into `updates`, by which it's selected.
+                        readonly property int updateIndex: modelData.index
+                        readonly property var update: modelData.update
 
                         width: list.width - bar.gutter
                         implicitHeight: entryRow.implicitHeight + Theme.rem
@@ -130,10 +143,10 @@ Dialog {
                             cursorShape: Qt.ArrowCursor
                             onActivated: {
                                 const selected = Object.assign({}, dialog.selected);
-                                if (selected[entry.index])
-                                    delete selected[entry.index];
+                                if (selected[entry.updateIndex])
+                                    delete selected[entry.updateIndex];
                                 else
-                                    selected[entry.index] = true;
+                                    selected[entry.updateIndex] = true;
                                 dialog.selected = selected;
                             }
                         }
@@ -145,7 +158,7 @@ Dialog {
                             spacing: 0.5 * Theme.rem
 
                             Checkbox {
-                                checked: !!dialog.selected[entry.index]
+                                checked: !!dialog.selected[entry.updateIndex]
                                 enabled: false
                             }
 
@@ -154,7 +167,7 @@ Dialog {
                                 Layout.preferredWidth: 3 * Theme.rem
                                 Layout.preferredHeight: 3 * Theme.rem
                                 radius: 4
-                                source: Util.getIconUrl(Util.getQualifiedModName(entry.modelData.newMod.owner, entry.modelData.newMod.name, entry.modelData.newMod.displayVersion.versionNumber))
+                                source: Util.getIconUrl(Util.getQualifiedModName(entry.update.newMod.owner, entry.update.newMod.name, entry.update.newMod.displayVersion.versionNumber))
                             }
 
                             ColumnLayout {
@@ -163,7 +176,7 @@ Dialog {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: entry.modelData.newMod.name
+                                    text: entry.update.newMod.name
                                     elide: Text.ElideRight
                                     color: Theme.neutral10
                                     font.family: Theme.font
@@ -173,7 +186,7 @@ Dialog {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: entry.modelData.newMod.owner
+                                    text: entry.update.newMod.owner
                                     elide: Text.ElideRight
                                     color: Theme.neutral30
                                     font.family: Theme.font
@@ -188,7 +201,7 @@ Dialog {
                                 Text {
                                     width: 7 * Ui.ch * 0.9
                                     horizontalAlignment: Text.AlignRight
-                                    text: entry.modelData.oldVersionNumber
+                                    text: entry.update.oldVersionNumber
                                     color: Theme.neutral20
                                     font.family: Theme.font
                                     font.pixelSize: 0.9 * Theme.rem
@@ -201,7 +214,7 @@ Dialog {
                                 }
                                 Text {
                                     width: 7 * Ui.ch * 0.9
-                                    text: entry.modelData.newMod.displayVersion.versionNumber
+                                    text: entry.update.newMod.displayVersion.versionNumber
                                     color: Theme.neutral20
                                     font.family: Theme.font
                                     font.pixelSize: 0.9 * Theme.rem
@@ -224,9 +237,19 @@ Dialog {
                 text: Strings.global.phrases.cancel
                 onClicked: dialog.close()
             }
-            Btn {
+            AsyncButton {
+                objectName: "updaterApply"
                 variant: "primary"
                 text: dialog.selectedCount === dialog.updates.length ? Strings.modlist.installed.update_all_btn : Strings.modlist.installed.update_selected_btn
+                progressMode: "task"
+                btn.enabled: !busy && dialog.selectedCount !== 0 && dialog.planner !== null
+                action: showTask => {
+                    const ids = Object.keys(dialog.selected).map(i => ModText.id(dialog.updates[i].newMod));
+                    return dialog.planner.run(dialog.planner.profile.planUpdate(ids), showTask).then(updated => {
+                        if (updated && dialog)
+                            dialog.close();
+                    });
+                }
             }
         }
     }

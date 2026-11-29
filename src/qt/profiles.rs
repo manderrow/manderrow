@@ -57,9 +57,48 @@ pub mod qobject {
         fn uninstall_mod(self: &Profile, owner: &QString, name: &QString) -> *mut Call;
 
         /// Looks the installed mods up in the game's fetched mod index. The call returns
-        /// summaries of those whose latest version isn't the one installed.
+        /// summaries of those whose latest version is later than the one installed.
         #[qinvokable]
         fn find_updates(self: &Profile) -> *mut Call;
+
+        /// Looks the installed mods up in the game's fetched mod index. The call returns the
+        /// `ModProblem`s of those it no longer lists as they're installed, as when a version has
+        /// been taken down, and of those it lists as deprecated.
+        #[qinvokable]
+        fn find_problems(self: &Profile) -> *mut Call;
+
+        /// Plans installing a version of a mod, or its latest if `version` is empty, with the
+        /// mods it depends on. The call returns the `ModPlan`, which `apply` makes.
+        #[qinvokable]
+        fn plan_install(
+            self: &Profile,
+            owner: &QString,
+            name: &QString,
+            version: &QString,
+        ) -> *mut Call;
+
+        /// Plans installing a mod from the zip file of a Thunderstore package at `path`, a path or
+        /// a `file:` URL, as `owner`'s mod, as a package doesn't say whose it is. The call returns
+        /// the `ModPlan`.
+        #[qinvokable]
+        fn plan_install_file(self: &Profile, path: &QString, owner: &QString) -> *mut Call;
+
+        /// Plans updating installed mods, by their ids, `Owner-Name`, to their latest versions.
+        /// The call returns the `ModPlan`.
+        #[qinvokable]
+        fn plan_update(self: &Profile, ids: &QStringList) -> *mut Call;
+
+        /// Plans removing installed mods, by their ids. The call returns the `ModPlan`.
+        #[qinvokable]
+        fn plan_remove(self: &Profile, ids: &QStringList) -> *mut Call;
+
+        /// Plans enabling installed mods, by their ids. The call returns the `ModPlan`.
+        #[qinvokable]
+        fn plan_enable(self: &Profile, ids: &QStringList) -> *mut Call;
+
+        /// Plans disabling installed mods, by their ids. The call returns the `ModPlan`.
+        #[qinvokable]
+        fn plan_disable(self: &Profile, ids: &QStringList) -> *mut Call;
 
         #[qinvokable]
         fn rename(self: &Profile, name: &QString) -> *mut Call;
@@ -121,6 +160,8 @@ use anyhow::Context as _;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList};
 use indexmap::IndexMap;
+use manderrow_resolver::{check_dependencies, check_listings, Problem, Request};
+use manderrow_types::mods::ModIdBuf;
 use smol_str::SmolStr;
 use uuid::Uuid;
 
@@ -132,8 +173,9 @@ use super::error::QmlError;
 use super::modpacks::ModpackPreview;
 use super::mods::{self, Mod, ModInfo, ModKey};
 use super::outbox::Outbox;
+use super::plans;
 use super::QObjectList;
-use crate::profiles::{self, ModManifest, ProfileWithId};
+use crate::profiles::{self, ChangeSet, LocalPackage, ProfileMod, ProfileWithId};
 use crate::{importing, mod_index};
 use crate::{CommandError, Reqwest};
 
@@ -229,6 +271,7 @@ impl Profiles {
                 app,
                 &app.state::<Reqwest>(),
                 thunderstore_id,
+                &game,
                 task,
             )
             .await?;
@@ -363,10 +406,8 @@ impl qobject::Profile {
         let profiles = self.outbox();
         call::spawn_with_task(move |task| {
             refreshing_mods(profiles, id, async move {
-                let app = super::app();
                 profiles::install_profile_mod(
-                    app,
-                    &app.state::<Reqwest>(),
+                    super::app(),
                     id,
                     &key.owner,
                     &key.name,
@@ -381,15 +422,17 @@ impl qobject::Profile {
     fn uninstall_mod(&self, owner: &QString, name: &QString) -> *mut Call {
         let (id, key) = (self.uuid, ModKey::of(owner, name));
         call::spawn(refreshing_mods(self.outbox(), id, async move {
-            profiles::uninstall_profile_mod(id, &key.owner, &key.name).await
+            profiles::uninstall_profile_mod(super::app(), id, &key.owner, &key.name).await
         }))
     }
 
     fn find_updates(&self) -> *mut Call {
         let game = self.game.to_string();
+        // a mod installed from a file is only ever changed on request
         let installed = self
             .installed
             .iter()
+            .filter(|(_, m)| !*m.local())
             .filter_map(|(key, m)| Some((key.clone(), m.installed_version()?)))
             .collect::<Vec<_>>();
         call::spawn(async move {
@@ -404,25 +447,115 @@ impl qobject::Profile {
                 .zip(&installed)
                 .filter_map(|(m, (_, installed))| {
                     let m = m?;
-                    let latest = m.versions.first()?;
-                    (latest.version_number.get() != *installed).then(|| ModInfo::summary(m))
+                    // a latest version older than the one installed isn't an update, but a sign
+                    // that the one installed was taken down
+                    let latest = m.versions.iter().map(|v| v.version_number.get()).max()?;
+                    (latest > *installed).then(|| ModInfo::summary(m))
                 })
                 .collect::<Vec<_>>();
             anyhow::Ok(updates)
         })
     }
 
+    fn find_problems(&self) -> *mut Call {
+        let (id, game) = (self.uuid, self.game.to_string());
+        call::spawn(async move {
+            let mods = profiles::get_profile_mods(id).await?;
+            let installed = mods
+                .iter()
+                .map(ProfileMod::to_installed)
+                .collect::<Vec<_>>();
+            let index = mod_index::read_mod_index(&game).await?;
+            anyhow::Ok(check_listings(&*index, &installed))
+        })
+    }
+
+    fn plan_install(&self, owner: &QString, name: &QString, version: &QString) -> *mut Call {
+        let id = ModIdBuf::new(&owner.to_string(), &name.to_string());
+        let version = if version.is_empty() {
+            Ok(None)
+        } else {
+            mods::parse_version(version).map(Some)
+        };
+        self.plan(async move {
+            let version = version?;
+            Ok(ChangeSet {
+                requests: vec![Request::Install { id, version }],
+                ..ChangeSet::default()
+            })
+        })
+    }
+
+    fn plan_install_file(&self, path: &QString, owner: &QString) -> *mut Call {
+        let (path, owner) = (plans::parse_path(path), owner.to_string());
+        self.plan(async move {
+            let package = LocalPackage::read(path?, &owner).await?;
+            Ok(ChangeSet {
+                local: vec![package],
+                ..ChangeSet::default()
+            })
+        })
+    }
+
+    fn plan_update(&self, ids: &QStringList) -> *mut Call {
+        self.plan_each(ids, |id| Request::Update { id })
+    }
+
+    fn plan_remove(&self, ids: &QStringList) -> *mut Call {
+        self.plan_each(ids, |id| Request::Remove { id })
+    }
+
+    fn plan_enable(&self, ids: &QStringList) -> *mut Call {
+        self.plan_each(ids, |id| Request::Enable { id })
+    }
+
+    fn plan_disable(&self, ids: &QStringList) -> *mut Call {
+        self.plan_each(ids, |id| Request::Disable { id })
+    }
+
+    /// Plans a request for each of some mods, by their ids.
+    fn plan_each(&self, ids: &QStringList, request: fn(ModIdBuf) -> Request) -> *mut Call {
+        let ids = plans::parse_ids(ids);
+        self.plan(async move {
+            Ok(ChangeSet {
+                requests: ids?.into_iter().map(request).collect(),
+                ..ChangeSet::default()
+            })
+        })
+    }
+
+    /// Plans changes to the profile's mods, in a call that returns their `ModPlan`.
+    fn plan(
+        &self,
+        changes: impl Future<Output = anyhow::Result<ChangeSet>> + Send + 'static,
+    ) -> *mut Call {
+        let (id, profiles) = (self.uuid, self.outbox());
+        call::spawn(async move { plans::plan(id, profiles, changes.await?).await })
+    }
+
     /// Updates the installed mods to those read, keeping the objects of those that are still
     /// installed, in the order they were read.
-    fn apply_mods(mut self: Pin<&mut Self>, manifests: Vec<ModManifest>) {
+    fn apply_mods(mut self: Pin<&mut Self>, mods: Vec<ProfileMod>) {
         let mut previous = std::mem::take(&mut self.as_mut().rust_mut().installed);
-        let mut installed = IndexMap::with_capacity(manifests.len());
-        for manifest in manifests {
+        let mut installed = IndexMap::with_capacity(mods.len());
+        let mut problems = HashMap::<ModIdBuf, Vec<Problem>>::new();
+        let resolved = mods
+            .iter()
+            .map(ProfileMod::to_installed)
+            .collect::<Vec<_>>();
+        for problem in check_dependencies(&resolved) {
+            problems
+                .entry(problem.id.clone())
+                .or_default()
+                .push(problem);
+        }
+        for m in mods {
             let key = ModKey {
-                owner: manifest.owner.clone(),
-                name: manifest.name.clone(),
+                owner: m.manifest.owner.clone(),
+                name: m.manifest.name.clone(),
             };
-            let info = ModInfo::installed(manifest);
+            let problems = problems.remove(&m.id()).unwrap_or_default();
+            let info = ModInfo::installed(m, problems);
             let existing = previous
                 .swap_remove(&key)
                 .or_else(|| self.as_mut().rust_mut().uninstalled.remove(&key));
@@ -446,7 +579,7 @@ impl qobject::Profile {
 
 /// Runs a change to a profile's mods, then reads them again, which updates the profile before the
 /// change's call returns.
-async fn refreshing_mods<T, E>(
+pub(super) async fn refreshing_mods<T, E>(
     profiles: Arc<Outbox<Profiles>>,
     id: Uuid,
     change: impl Future<Output = Result<T, E>>,
@@ -456,9 +589,9 @@ where
 {
     let result = change.await;
     match profiles::get_profile_mods(id).await {
-        Ok(manifests) => profiles.send(move |this| {
+        Ok(mods) => profiles.send(move |this| {
             if let Some(profile) = this.profile(id) {
-                profile.apply_mods(manifests);
+                profile.apply_mods(mods);
             }
         }),
         Err(e) if result.is_ok() => return Err(e.into()),

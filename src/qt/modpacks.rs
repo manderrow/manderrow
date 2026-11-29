@@ -22,6 +22,9 @@ pub mod qobject {
         #[qproperty(QString, owner, READ, CONSTANT)]
         #[qproperty(QString, name, READ, CONSTANT)]
         #[qproperty(QString, version, READ, CONSTANT)]
+        /// Whether the game's mod index lists the version, which it must for the modpack to be
+        /// imported.
+        #[qproperty(bool, listed, READ, CONSTANT)]
         /// The task installing it, once the modpack is being imported, or -1.
         #[qproperty(i32, task_id, READ, NOTIFY)]
         type ModpackMod = super::ModpackModRust;
@@ -77,6 +80,7 @@ pub struct ModpackModRust {
     owner: QString,
     name: QString,
     version: QString,
+    listed: bool,
     task_id: i32,
 }
 
@@ -86,6 +90,7 @@ impl Default for ModpackModRust {
             owner: QString::default(),
             name: QString::default(),
             version: QString::default(),
+            listed: false,
             task_id: -1,
         }
     }
@@ -134,6 +139,7 @@ fn new_modpack(preview: ModpackPreview) -> UniquePtr<qobject::Modpack> {
             rust.owner = QString::from(&m.owner);
             rust.name = QString::from(&m.name);
             rust.version = QString::from(&m.version);
+            rust.listed = m.listed;
         }
         let child = Child::adopt(object.pin_mut(), mod_object);
         mods.push(child.as_qobject());

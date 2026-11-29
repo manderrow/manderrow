@@ -11,6 +11,11 @@ Item {
     required property Mod mod
     /// The profile the mod can be installed in, if any.
     property Profile profile: null
+    /// Makes changes to the profile's mods.
+    property Planner planner: null
+    /// The ModProblems of the mod's listing in the mod index, for an installed mod, as when it's
+    /// deprecated.
+    property var listingProblems: []
     /// Whether this mod is shown in the mod view.
     property bool focused: false
     /// Whether this mod can be selected for bulk actions.
@@ -30,6 +35,12 @@ Item {
     /// The mod as it's installed in the profile, if it is. Reading the profile's mods updates it as
     /// they change.
     readonly property Mod installed: profile && profile.mods ? profile.installedMod(mod.owner, mod.name) : null
+    /// Whether the mod is installed but disabled, which dims it.
+    readonly property bool disabled: installed !== null && !installed.enabled
+    /// What's wrong with the mod as it's installed.
+    readonly property var problems: (installed ? Array.from(installed.problems) : []).concat(listingProblems)
+    /// The first problem that may keep it from working, if any, which it's marked with.
+    readonly property ModProblem warning: problems.find(problem => ModText.isWarning(problem)) ?? null
     readonly property bool hot: hover.hovered
     /// The buttons show while hovered or while the focus is within the item, as on the web.
     readonly property bool revealed: hot || Ui.isWithin(Window.activeFocusItem, modItem)
@@ -224,6 +235,7 @@ Item {
                     Layout.preferredHeight: 64
                     radius: 6
                     source: Util.getIconUrl(Util.getQualifiedModName(modItem.mod.owner, modItem.mod.name, modItem.displayVersion.versionNumber))
+                    opacity: modItem.disabled ? 0.5 : 1
                 }
 
                 // min-width: 0: the name and the rest of its line overflow it, toward the button,
@@ -233,6 +245,7 @@ Item {
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignTop
                     spacing: 0.35 * Theme.rem
+                    opacity: modItem.disabled ? 0.5 : 1
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -279,6 +292,10 @@ Item {
                             font.family: Theme.font
                             font.pixelSize: 0.9 * Theme.rem
                         }
+                        ModProblemsIcon {
+                            problems: modItem.problems
+                            size: 0.9 * Theme.rem
+                        }
                         Item {
                             Layout.fillWidth: true
                         }
@@ -301,21 +318,32 @@ Item {
                         }
                     }
 
+                    // the description, or what may keep the mod from working
                     Text {
                         Layout.fillWidth: true
-                        text: modItem.displayVersion.description
+                        text: modItem.warning ? ModText.problem(modItem.warning) : modItem.displayVersion.description
                         elide: Text.ElideRight
                         maximumLineCount: 1
-                        color: Theme.neutral30
+                        color: modItem.warning ? Theme.lighten(Theme.warn5, Theme.dark ? 10 : -15) : Theme.neutral30
                         font.family: Theme.font
                         font.pixelSize: 0.85 * Theme.rem
+                    }
+                }
+
+                // enables and disables an installed mod, always shown
+                Loader {
+                    Layout.alignment: Qt.AlignVCenter
+                    active: modItem.isPackage && modItem.installed !== null && modItem.planner !== null
+                    sourceComponent: ModEnabledSwitch {
+                        mod: modItem.installed
+                        planner: modItem.planner
                     }
                 }
 
                 // install or uninstall, revealed on hover
                 Loader {
                     Layout.alignment: Qt.AlignVCenter
-                    active: modItem.profile !== null
+                    active: modItem.profile !== null && modItem.planner !== null
                     sourceComponent: modItem.installed !== null ? uninstallButton : installButton
                 }
             }
@@ -326,7 +354,7 @@ Item {
         id: installButton
         InstallButton {
             mod: modItem.mod
-            profile: modItem.profile
+            planner: modItem.planner
             fontSize: 1.5 * Theme.rem
             progressStyle: "circular"
             busyPlain: true
@@ -344,7 +372,7 @@ Item {
         id: uninstallButton
         UninstallButton {
             mod: modItem.installed
-            profile: modItem.profile
+            planner: modItem.planner
             fontSize: 1.5 * Theme.rem
             progressStyle: "circular"
             busyPlain: true

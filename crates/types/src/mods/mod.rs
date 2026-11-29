@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(size_of::<ArchivedVersion>(), size_of::<u32>());
         assert_eq!(size_of::<ArchivedString>(), size_of::<usize>());
         assert_eq!(size_of::<ArchivedInternedString>(), size_of::<FixedIsize>());
-        assert_eq!(size_of::<ArchivedModMetadataRef>(), 48);
+        assert_eq!(size_of::<ArchivedModMetadataRef>(), 40);
         assert_eq!(size_of::<ArchivedModVersionRef>(), 48);
     }
 
@@ -454,9 +454,9 @@ mod tests {
                 package_url: Default::default(),
                 donation_link: None,
                 date_created: "2023-01-17T16:24:38.370139Z".parse().unwrap(),
-                date_updated: "2023-01-17T16:24:39.204947Z".parse().unwrap(),
-                rating_score: 413,
-                is_pinned: true,
+                date_updated: Default::default(),
+                rating_score: Default::default(),
+                is_pinned: Default::default(),
                 is_deprecated: false,
                 has_nsfw_content: false,
                 categories: vec!["Libraries".into()],
@@ -478,6 +478,6 @@ mod tests {
                 file_size: 0,
             }],
         }]);
-        assert_eq!(buf.len(), 264);
+        assert_eq!(buf.len(), 256);
     }
 }

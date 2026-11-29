@@ -18,6 +18,10 @@ Item {
     required property string gameId
     /// The profile the mod can be installed in, if any.
     property Profile profile: null
+    /// Makes changes to the profile's mods.
+    property Planner planner: null
+    /// The ModProblems of the mod's listing in the mod index, for an installed mod.
+    property var listingProblems: []
 
     signal closeRequested
 
@@ -25,6 +29,8 @@ Item {
     /// The mod as it's installed in the profile, if it is. Reading the profile's mods updates it as
     /// they change.
     readonly property Mod installed: profile && profile.mods ? profile.installedMod(mod.owner, mod.name) : null
+    /// What's wrong with the mod as it's installed.
+    readonly property var problems: installed ? Array.from(installed.problems).concat(listingProblems) : []
 
     /// The mod with all of its versions. An installed mod's listing is looked up in the mod index.
     property Mod listing: isPackage ? null : mod
@@ -226,6 +232,15 @@ Item {
                 }
             }
 
+            // what's wrong with the mod as it's installed
+            Notice {
+                Layout.fillWidth: true
+                Layout.bottomMargin: 0.75 * Theme.rem
+                visible: view.problems.length !== 0
+                tone: view.problems.some(problem => ModText.isWarning(problem)) ? "warn" : "neutral"
+                text: view.problems.map(problem => ModText.problem(problem)).join("\n")
+            }
+
             UnderlineTabs {
                 id: tabs
                 Layout.fillWidth: true
@@ -326,7 +341,7 @@ Item {
 
             RowLayout {
                 id: onlineActions
-                visible: view.installed === null && view.profile !== null
+                visible: view.installed === null && view.planner !== null
                 y: 0.5 * Theme.rem + Ui.hairline
                 width: parent.width
                 spacing: 0.25 * Theme.rem
@@ -354,7 +369,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.minimumWidth: implicitWidth
                     mod: view.mod
-                    profile: view.profile
+                    planner: view.planner
                     text: Strings.modlist.online.install_btn
                     fontSize: 1.15 * Theme.rem
                     btn.fontWeight: Font.Medium
@@ -371,6 +386,18 @@ Item {
                 y: 0.5 * Theme.rem + Ui.hairline
                 width: parent.width
                 spacing: 0.75 * Theme.rem
+
+                // enables and disables the mod, which its tooltip says
+                Loader {
+                    Layout.alignment: Qt.AlignVCenter
+                    active: view.installed !== null && view.planner !== null
+                    visible: active
+                    sourceComponent: ModEnabledSwitch {
+                        objectName: "modViewEnabled"
+                        mod: view.installed
+                        planner: view.planner
+                    }
+                }
 
                 // width: 100%, shrinking alike, with the label wrapped once it doesn't fit, and
                 // stretched to the row's height
@@ -423,7 +450,7 @@ Item {
                             Layout.topMargin: 0.5 * Theme.rem
                             mod: view.listing ?? view.mod
                             versionNumber: (view.selectedVersion ?? view.versions[0] as ModVersion).versionNumber
-                            profile: view.profile
+                            planner: view.planner
                             text: Strings.global.phrases.apply
                             btn.enabled: !busy && !(view.isPackage && view.isSelectedVersion(view.mod.version))
                         }
@@ -436,7 +463,7 @@ Item {
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: implicitWidth
                     mod: view.installed ?? view.mod
-                    profile: view.profile
+                    planner: view.planner
                     text: Strings.modlist.installed.uninstall_btn
                     btn.bgColor: "transparent"
                     btn.activeBgColor: Theme.danger5

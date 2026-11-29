@@ -34,6 +34,7 @@ manderrow-ipc = { path = "./crates/ipc", features = ["doctor", "serde", "slog"] 
 manderrow-macros = { path = "./crates/macros" }
 manderrow-paths = { path = "./crates/paths" }
 manderrow-process-util = { path = "./crates/process-util" }
+manderrow-resolver = { path = "./crates/resolver" }
 manderrow-types = { path = "./crates/types" }
 packed-semver = { path = "./crates/packed-semver" }
 
@@ -74,7 +75,6 @@ pin-project-lite = "0.2.16"
 smol_str = { version = "0.3.2", features = ["serde"] }
 sublime_fuzzy = { version = "0.7.0", optional = true }
 thiserror = "2"
-trie-rs = "0.4.2"
 triomphe = "0.1.14"
 
 

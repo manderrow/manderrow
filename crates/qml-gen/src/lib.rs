@@ -58,6 +58,7 @@ pub fn bridges(platform: Platform) -> Vec<&'static str> {
         "src/qt/modpacks.rs",
         "src/qt/mods.rs",
         "src/qt/native.rs",
+        "src/qt/plans.rs",
         "src/qt/profiles.rs",
         "src/qt/rich_text.rs",
         "src/qt/settings.rs",

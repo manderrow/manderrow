@@ -23,8 +23,18 @@ Item {
     property Component trailingControls: null
     /// Whether mods can be selected for bulk actions.
     property bool multiselect: false
+    /// The ModProblems of the installed mods' listings in the mod index, by mod id, as
+    /// `profile.findProblems()` finds them.
+    property var listingProblems: ({})
+    /// Makes changes to the profile's mods, asking first where they reach beyond what was asked.
+    readonly property Planner planner: modPlanner
 
     readonly property int modsPerPage: 50
+
+    Planner {
+        id: modPlanner
+        profile: modList.profile
+    }
 
     property bool profileSortOrder: false
     property string query: ""
@@ -414,6 +424,8 @@ Item {
                     width: list.width - list.rightMargin
                     mod: modList.mods[i]
                     profile: modList.profile
+                    planner: modList.planner
+                    listingProblems: modList.listingProblems[ModText.id(mod)] ?? []
                     focused: Util.modIdEquals(modList.focusedModId, mod)
                     selectable: modList.multiselect
                     selected: modList.multiselect && modList.isSelected(mod)
@@ -462,6 +474,8 @@ Item {
                         mod: modList.focusedMod
                         gameId: modList.game
                         profile: modList.profile
+                        planner: modList.planner
+                        listingProblems: modList.focusedMod ? modList.listingProblems[ModText.id(modList.focusedMod)] ?? [] : []
                         onCloseRequested: modList.focusedModId = null
                     }
                 }
@@ -472,6 +486,7 @@ Item {
                     sourceComponent: BulkActions {
                         mods: modList.selectedMods
                         profile: modList.profile
+                        planner: modList.planner
                         onRemoveRequested: mod => modList.deselect(mod)
                         onCancelRequested: modList.clearSelection()
                     }

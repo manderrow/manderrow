@@ -5,14 +5,15 @@ pub mod thunderstore;
 use anyhow::{anyhow, bail, Context};
 use futures_util::stream::FuturesUnordered;
 use futures_util::TryStreamExt;
-use manderrow_types::mods::ModId;
+use manderrow_resolver::{Index as _, Request};
+use manderrow_types::mods::{ModId, ModIdBuf};
 use packed_semver::Version;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use uuid::Uuid;
 
 use crate::app::AppHandle;
-use crate::mod_index::fetch_mod_index;
-use crate::profiles::profile_path;
+use crate::mod_index::{fetch_mod_index, read_mod_index};
+use crate::profiles::{self, profile_path, ChangeSet, Confirmation};
 use crate::tasks::{TaskBuilder, TaskError, TaskHandle};
 use crate::{tasks, CommandError, Reqwest};
 
@@ -31,13 +32,18 @@ pub struct ModpackMod {
     pub owner: String,
     pub name: String,
     pub version: String,
+    /// Whether the game's mod index lists the version, which it must for the modpack to be
+    /// imported.
+    pub listed: bool,
 }
 
-/// Looks up a modpack that's been shared as a Thunderstore profile code.
+/// Looks up a modpack that's been shared as a Thunderstore profile code, to import into a game's
+/// profiles. `task_id` is the lookup's task.
 pub async fn preview_thunderstore_modpack(
     app: &AppHandle,
     reqwest: &Reqwest,
     thunderstore_id: Uuid,
+    game: &str,
     task_id: tasks::Id,
 ) -> Result<Modpack, CommandError> {
     let log = slog_scope::logger();
@@ -46,19 +52,30 @@ pub async fn preview_thunderstore_modpack(
         thunderstore::lookup_profile(Some(app), &log, reqwest, thunderstore_id, Some(task_id))
             .await?;
 
+    fetch_mod_index(Some(app), reqwest, game, false, None).await?;
+    let index = read_mod_index(game).await?;
     let mods = profile
         .manifest
         .mods
         .iter()
         .map(|m| {
             let (owner, name) = m.full_name.components();
+            let listed = Version::try_from(m.version).is_ok_and(|version| {
+                let id = ModId {
+                    owner: owner.into(),
+                    name: name.into(),
+                };
+                index.version(id, version).is_some()
+            });
             ModpackMod {
                 owner: owner.to_owned(),
                 name: name.to_owned(),
                 version: m.version.to_string(),
+                listed,
             }
         })
         .collect();
+    drop(index);
 
     let mut files = Vec::with_capacity(profile.archive.len());
 
@@ -67,6 +84,11 @@ pub async fn preview_thunderstore_modpack(
             .archive
             .by_index(i)
             .context("Failed to open file in archive")?;
+
+        // as importing skips them
+        if file.is_dir() {
+            continue;
+        }
 
         let Some(path) = thunderstore::get_archive_file_path(&file)? else {
             continue;
@@ -144,17 +166,7 @@ pub async fn import_thunderstore_modpack(
             ),
         };
 
-        if let Err(e) = import_onto_profile(
-            app,
-            reqwest,
-            game,
-            profile,
-            profile_id,
-            on_mod_task,
-            handle,
-        )
-        .await
-        {
+        if let Err(e) = import_onto_profile(app, profile, profile_id, on_mod_task, handle).await {
             if is_new_profile {
                 crate::profiles::delete_profile(profile_id).await?;
             }
@@ -169,65 +181,48 @@ pub async fn import_thunderstore_modpack(
 
 async fn import_onto_profile(
     app: &AppHandle,
-    reqwest: &Reqwest,
-    game: &str,
     profile: thunderstore::Profile,
     profile_id: Uuid,
     on_mod_task: &OnModTask,
     handle: TaskHandle,
 ) -> Result<(), anyhow::Error> {
-    profile
-        .manifest
-        .mods
-        .iter()
-        .map(|m| {
-            async move {
-                let version = Version::try_from(m.version).context("Invalid version")?;
-
-                let mod_index = crate::mod_index::read_mod_index(game).await?;
-
-                let Some(m) = crate::mod_index::get_one_from_mod_index(
-                    &mod_index,
-                    ModId {
-                        owner: m.full_name.namespace().into(),
-                        name: m.full_name.name().into(),
-                    },
-                )
-                .await?
-                else {
-                    return Err(anyhow!("Missing mod {}", m.full_name));
-                };
-
-                let Some(version) = m
-                    .versions
-                    .iter()
-                    .find(|v| v.version_number.get() == version)
-                else {
-                    return Err(anyhow!(
-                        "Missing version {version} of mod {}-{}",
-                        &*m.owner,
-                        &*m.name
-                    )
-                    );
-                };
-
-                let sub_task_id = handle.allocate_dependency(app);
-                on_mod_task(&m.owner, &m.name, sub_task_id);
-                crate::profiles::install_profile_mod(
-                    app,
-                    reqwest,
-                    profile_id,
-                    &m.owner,
-                    &m.name,
-                    version.version_number.get(),
-                    sub_task_id,
-                )
-                .await
-            }
-        })
-        .collect::<FuturesUnordered<_>>()
-        .try_collect::<()>()
-        .await?;
+    // every version the modpack lists is installed as it is, the user's own
+    let mut requests = Vec::with_capacity(profile.manifest.mods.len());
+    for m in &profile.manifest.mods {
+        let id = ModIdBuf::new(m.full_name.namespace(), m.full_name.name());
+        let version = Version::try_from(m.version).context("Invalid version")?;
+        requests.push(Request::Install {
+            id: id.clone(),
+            version: Some(version),
+        });
+        if !m.enabled {
+            requests.push(Request::Disable { id });
+        }
+    }
+    let changes = ChangeSet {
+        requests,
+        ..ChangeSet::default()
+    };
+    let plan = profiles::plan_changes(app, profile_id, &changes).await?;
+    if !plan.skipped.is_empty() {
+        let skipped = plan
+            .skipped
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        bail!("The modpack can't be imported: {}", skipped.join(", "));
+    }
+    let on_download = |id: &ModIdBuf, task| on_mod_task(&id.owner, &id.name, task);
+    let task = handle.allocate_dependency(app);
+    profiles::apply_changes(
+        app,
+        profile_id,
+        &changes,
+        Confirmation::Unasked,
+        task,
+        &on_download,
+    )
+    .await?;
 
     let profile_path = profile_path(profile_id);
 

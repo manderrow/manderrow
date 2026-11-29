@@ -1,5 +1,7 @@
 use std::fmt;
 
+use smol_str::SmolStr;
+
 use crate::util::rkyv::InternedString;
 
 use super::{Version, VersionParseError};
@@ -43,6 +45,41 @@ pub struct ModId<'a> {
     pub owner: InternedString<'a>,
     #[serde(borrow)]
     pub name: InternedString<'a>,
+}
+
+/// A [`ModId`] that owns its strings. They're ordered by owner, then name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModIdBuf {
+    pub owner: SmolStr,
+    pub name: SmolStr,
+}
+
+impl ModIdBuf {
+    pub fn new(owner: &str, name: &str) -> Self {
+        Self {
+            owner: owner.into(),
+            name: name.into(),
+        }
+    }
+
+    pub fn as_id(&self) -> ModId<'_> {
+        ModId {
+            owner: self.owner.as_str().into(),
+            name: self.name.as_str().into(),
+        }
+    }
+}
+
+impl From<ModId<'_>> for ModIdBuf {
+    fn from(value: ModId<'_>) -> Self {
+        Self::new(&value.owner, &value.name)
+    }
+}
+
+impl fmt::Display for ModIdBuf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_id().fmt(f)
+    }
 }
 
 #[derive(Debug, Clone, Copy, rkyv::Archive, rkyv::Serialize)]

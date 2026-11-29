@@ -53,6 +53,17 @@ pub mod qobject {
         #[qproperty(*mut ModVersion, version, READ, NOTIFY = changed)]
         /// The version it's shown with: the version installed, or the latest.
         #[qproperty(*mut ModVersion, display_version, READ, NOTIFY = changed)]
+        /// Whether the game loads it, which it doesn't once it's disabled.
+        #[qproperty(bool, enabled, READ, NOTIFY = changed)]
+        /// Whether the user installed it, rather than as a mod that another depends on, which
+        /// is offered for removal once none does.
+        #[qproperty(bool, user_installed, READ, NOTIFY = changed)]
+        /// Whether it's installed from a file, rather than from the mod index.
+        #[qproperty(bool, local, READ, NOTIFY = changed)]
+        /// The `ModProblem`s of the mods that it depends on, for a mod installed in a profile:
+        /// those that aren't installed, are disabled, or are of versions it isn't compatible
+        /// with, which may keep it from working.
+        #[qproperty(QObjectList, problems, READ, NOTIFY = changed)]
         type Mod = super::ModRust;
 
         #[qsignal]
@@ -66,6 +77,55 @@ pub mod qobject {
         /// Fetches the changelog of one of its versions, as `readme` does its README.
         #[qinvokable]
         fn changelog(self: &Mod, version: &QString) -> *mut Call;
+
+        #[qobject]
+        #[qml_element]
+        #[qml_uncreatable]
+        /// The mod it's wrong with.
+        #[qproperty(QString, owner, READ, CONSTANT)]
+        #[qproperty(QString, name, READ, CONSTANT)]
+        #[qproperty(ModProblemKind, kind, READ, CONSTANT)]
+        #[qproperty(ModProblemSeverity, severity, READ, CONSTANT)]
+        /// The mod it depends on that's the trouble, as `Owner-Name`, or empty if it's not about
+        /// one.
+        #[qproperty(QString, dependency, READ, CONSTANT)]
+        /// The version of the mod it depends on that it needs, or a later one that's compatible
+        /// with it.
+        #[qproperty(QString, required_version, READ, CONSTANT)]
+        /// The version installed: of the mod it depends on, for an incompatible one, or of the mod
+        /// itself, for one that's unlisted.
+        #[qproperty(QString, installed_version, READ, CONSTANT)]
+        /// The latest version that the mod index lists, for an unlisted version, which may be
+        /// older than the one installed, or empty.
+        #[qproperty(QString, latest_version, READ, CONSTANT)]
+        /// Whether a plan would cause it, rather than leave it as it was. It's false outside of
+        /// a plan.
+        #[qproperty(bool, is_new, READ, CONSTANT)]
+        type ModProblem = super::ModProblemRust;
+    }
+
+    /// What's wrong with a mod.
+    #[qenum(ModProblem)]
+    enum ModProblemKind {
+        /// It depends on a mod that isn't installed.
+        MissingDependency,
+        /// It depends on a mod that's disabled.
+        DisabledDependency,
+        /// It depends on a mod that's installed at a version it isn't compatible with.
+        IncompatibleDependency,
+        /// The mod index no longer lists the version installed, or the mod at all, as when it's
+        /// been taken down.
+        Unlisted,
+        /// Its author has deprecated it.
+        Deprecated,
+    }
+
+    #[qenum(ModProblem)]
+    enum ModProblemSeverity {
+        /// Worth knowing, but nothing is broken.
+        Notice,
+        /// The mod may not work.
+        Warning,
     }
 
     #[namespace = "rust::cxxqtlib1"]
@@ -75,6 +135,8 @@ pub mod qobject {
         fn make_unique() -> UniquePtr<Mod>;
         #[rust_name = "new_version_object"]
         fn make_unique() -> UniquePtr<ModVersion>;
+        #[rust_name = "new_problem_object"]
+        fn make_unique() -> UniquePtr<ModProblem>;
     }
 }
 
@@ -84,6 +146,7 @@ use anyhow::anyhow;
 use cxx::UniquePtr;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QDateTime, QString, QStringList, QTimeZone};
+use manderrow_resolver::{Problem, ProblemKind, Reason, Severity, Source};
 use manderrow_types::mods::{ArchivedModRef, ArchivedModVersionRef, ModId, Timestamp};
 use packed_semver::Version;
 
@@ -91,10 +154,11 @@ use super::call::{self, Call};
 use super::child::Child;
 use super::QObjectList;
 use crate::mod_index::thunderstore::{self, ModMarkdown};
-use crate::profiles::{ManifestVersion, ModManifest};
+use crate::profiles::{ManifestVersion, ProfileMod};
 use crate::Reqwest;
 
-pub use qobject::{Mod, ModVersion};
+pub use qobject::{Mod, ModProblem, ModVersion};
+use qobject::{ModProblemKind, ModProblemSeverity};
 
 /// A mod, by its owner and name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -138,6 +202,17 @@ pub struct ModInfo {
     pub versions: Vec<VersionInfo>,
     pub total_downloads: u64,
     pub version: Option<VersionInfo>,
+    /// How it's installed, for a mod installed in a profile.
+    pub installation: Option<Installation>,
+}
+
+/// How a mod is installed in a profile.
+pub struct Installation {
+    pub enabled: bool,
+    pub reason: Reason,
+    pub source: Source,
+    /// What's wrong with the mods it depends on.
+    pub problems: Vec<Problem>,
 }
 
 /// What a `ModVersion` shows.
@@ -187,11 +262,19 @@ impl ModInfo {
             versions,
             total_downloads: m.versions.iter().map(|v| v.downloads.to_native()).sum(),
             version: None,
+            installation: None,
         }
     }
 
-    /// A mod installed in a profile.
-    pub fn installed(manifest: ModManifest) -> Self {
+    /// A mod installed in a profile, with what's wrong with the mods it depends on.
+    pub fn installed(m: ProfileMod, problems: Vec<Problem>) -> Self {
+        let ProfileMod { manifest, enabled } = m;
+        let installation = Installation {
+            enabled,
+            reason: manifest.reason,
+            source: manifest.source,
+            problems,
+        };
         let version = VersionInfo::from_manifest(manifest.version);
         Self {
             owner: manifest.owner,
@@ -204,6 +287,7 @@ impl ModInfo {
             versions: Vec::new(),
             total_downloads: version.downloads,
             version: Some(version),
+            installation: Some(installation),
         }
     }
 }
@@ -260,7 +344,14 @@ pub struct ModRust {
     total_downloads: f64,
     version: *mut ModVersion,
     display_version: *mut ModVersion,
+    enabled: bool,
+    user_installed: bool,
+    local: bool,
+    problems: QObjectList,
     installed_version: Option<Version>,
+    /// What `problems` are of, which they're made again only when it changes, as QML may still be
+    /// showing them.
+    installed_problems: Vec<Problem>,
 }
 
 impl Default for ModRust {
@@ -277,7 +368,12 @@ impl Default for ModRust {
             total_downloads: 0.0,
             version: std::ptr::null_mut(),
             display_version: std::ptr::null_mut(),
+            enabled: true,
+            user_installed: false,
+            local: false,
+            problems: QObjectList::default(),
             installed_version: None,
+            installed_problems: Vec::new(),
         }
     }
 }
@@ -324,6 +420,22 @@ impl Mod {
             (Some(version), _) => new_version(self.as_mut(), version).as_ptr(),
             (None, _) => std::ptr::null_mut(),
         };
+        let installation = info.installation.unwrap_or(Installation {
+            enabled: true,
+            reason: Reason::Explicit,
+            source: Source::Index,
+            problems: Vec::new(),
+        });
+        if installation.problems != self.installed_problems {
+            let problems = installation
+                .problems
+                .iter()
+                .map(|problem| Child::adopt(self.as_mut(), new_problem(problem, false)))
+                .collect::<Vec<_>>();
+            let mut rust = self.as_mut().rust_mut();
+            rust.problems = problems.iter().map(Child::as_qobject).collect();
+            rust.installed_problems = installation.problems;
+        }
 
         let mut rust = self.as_mut().rust_mut();
         rust.donation_link = info
@@ -338,6 +450,9 @@ impl Mod {
         rust.total_downloads = info.total_downloads as f64;
         rust.versions = versions.iter().map(Child::as_qobject).collect();
         rust.version = version;
+        rust.enabled = installation.enabled;
+        rust.user_installed = installation.reason == Reason::Explicit;
+        rust.local = installation.source == Source::Local;
         rust.installed_version = installed_version;
         rust.display_version = if version.is_null() {
             versions.first().map_or(std::ptr::null_mut(), Child::as_ptr)
@@ -403,6 +518,78 @@ fn new_version(parent: Pin<&mut Mod>, info: VersionInfo) -> Child<ModVersion> {
         rust.file_size = info.file_size as f64;
     }
     Child::adopt(parent, object)
+}
+
+pub struct ModProblemRust {
+    owner: QString,
+    name: QString,
+    kind: ModProblemKind,
+    severity: ModProblemSeverity,
+    dependency: QString,
+    required_version: QString,
+    installed_version: QString,
+    latest_version: QString,
+    is_new: bool,
+}
+
+impl Default for ModProblemRust {
+    fn default() -> Self {
+        Self {
+            owner: QString::default(),
+            name: QString::default(),
+            kind: ModProblemKind::MissingDependency,
+            severity: ModProblemSeverity::Warning,
+            dependency: QString::default(),
+            required_version: QString::default(),
+            installed_version: QString::default(),
+            latest_version: QString::default(),
+            is_new: false,
+        }
+    }
+}
+
+/// Mods' problems that a call returns, as a list of `ModProblem`s.
+impl call::Output for Vec<Problem> {
+    fn return_from(self, call: Pin<&mut Call>) {
+        call.return_objects(self.iter().map(|problem| new_problem(problem, false)));
+    }
+}
+
+/// Makes a `ModProblem` to give QML. `is_new` is whether a plan causes it.
+pub fn new_problem(problem: &Problem, is_new: bool) -> UniquePtr<ModProblem> {
+    let version = |version: Version| QString::from(&version.to_string());
+    let mut object = qobject::new_problem_object();
+    let mut rust = object.pin_mut().rust_mut();
+    rust.owner = QString::from(problem.id.owner.as_str());
+    rust.name = QString::from(problem.id.name.as_str());
+    rust.severity = match problem.severity() {
+        Severity::Notice => ModProblemSeverity::Notice,
+        Severity::Warning => ModProblemSeverity::Warning,
+    };
+    if let Some(dependency) = problem.dependency() {
+        rust.dependency = QString::from(&dependency.id.to_string());
+        rust.required_version = version(dependency.version);
+    }
+    rust.kind = match problem.kind {
+        ProblemKind::MissingDependency(_) => ModProblemKind::MissingDependency,
+        ProblemKind::DisabledDependency(_) => ModProblemKind::DisabledDependency,
+        ProblemKind::IncompatibleDependency { installed, .. } => {
+            rust.installed_version = version(installed);
+            ModProblemKind::IncompatibleDependency
+        }
+        ProblemKind::Unlisted {
+            version: installed,
+            latest,
+        } => {
+            rust.installed_version = version(installed);
+            rust.latest_version = latest.map(version).unwrap_or_default();
+            ModProblemKind::Unlisted
+        }
+        ProblemKind::Deprecated => ModProblemKind::Deprecated,
+    };
+    rust.is_new = is_new;
+    drop(rust);
+    object
 }
 
 fn to_date_time(timestamp: Timestamp) -> QDateTime {

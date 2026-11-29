@@ -1,0 +1,11 @@
+[package]
+name = "manderrow-resolver"
+version = "0.1.0"
+authors.workspace = true
+edition = "2024"
+
+[dependencies]
+manderrow-types = { path = "../types" }
+packed-semver = { path = "../packed-semver" }
+
+serde = { version = "1", features = ["derive"] }

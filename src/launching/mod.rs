@@ -279,6 +279,12 @@ pub async fn launch_profile(
         match (target, game.package_loader) {
             (LaunchTarget::Vanilla(_), _) => {}
             (LaunchTarget::Profile(profile), PackageLoader::BepInEx) => {
+                // waits for a change being made to the profile's mods, and finishes or undoes
+                // one left partway through, so that the game loads them as they're meant to be
+                {
+                    let _lock = crate::profiles::lock_profile(profile).await;
+                    crate::profiles::recover(&log, &profile_path(profile)).await?;
+                }
                 let mut em = InstructionEmitter {
                     command: &mut command,
                     insns: true,

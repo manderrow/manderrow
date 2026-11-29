@@ -1,4 +1,5 @@
 mod memory;
+mod resolver;
 pub mod thunderstore;
 
 use std::collections::HashMap;
@@ -9,7 +10,6 @@ use anyhow::{Context as _, Result};
 use async_compression::tokio::bufread::GzipDecoder;
 use futures_util::{StreamExt as _, TryStreamExt as _};
 use manderrow_types::mods::{ArchivedModRef, ModId, ModRef};
-use manderrow_types::util::rkyv::InternedString;
 use rkyv_intern::Interner;
 use slog::{debug, info, trace};
 use crate::app::AppHandle;
@@ -25,7 +25,10 @@ use crate::util::search::{Score, SortOption};
 use crate::util::{search, Progress};
 use crate::Reqwest;
 
-use memory::{MemoryModIndex, MemoryModIndexChunk, ModPosition};
+use memory::{MemoryModIndexChunk, ModPosition};
+
+pub use memory::MemoryModIndex;
+pub use resolver::{parse_dependencies, BEP_IN_EX_PACK};
 
 const MAX_CHUNKS_IN_FLIGHT: usize = 4;
 
@@ -296,6 +299,13 @@ impl SortColumn {
 
 pub type ModIndexReadGuard = RwLockReadGuard<'static, MemoryModIndex>;
 
+/// Reads a game's mod index once it's been fetched, which it may not have been yet when the app
+/// has just started, and which `read_mod_index` doesn't wait for.
+pub async fn read_fetched_mod_index(app: &AppHandle, game: &str) -> Result<ModIndexReadGuard> {
+    fetch_mod_index(Some(app), &app.state(), game, false, None).await?;
+    read_mod_index(game).await
+}
+
 pub async fn read_mod_index(game: &str) -> Result<ModIndexReadGuard> {
     let game = *games_by_id()?.get(game).context("No such game")?;
     Ok(MOD_INDEXES
@@ -466,57 +476,19 @@ pub async fn get_from_mod_index<'a>(
     mod_index: &'a ModIndexReadGuard,
     mod_ids: &[ModId<'_>],
 ) -> Result<Vec<Option<&'a ArchivedModRef<'a>>>> {
-    let log = slog_scope::logger();
-
-    debug!(log, "Getting set of mods from mod index");
-
-    // We need to check potentially tens of thousands of mods, and we don't
-    // want O(n*m) complexity. Instead, create an efficient mapping from mod id
-    // to index in the results array.
-    let mod_ids_idx = mod_ids
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (id, i))
-        .collect::<std::collections::HashMap<_, _>>();
-
-    let mut results = vec![None; mod_ids.len()];
-
-    mod_index
-        .mods()
-        .for_each(|(_, m)| {
-            if let Some(&i) = mod_ids_idx.get(&ModId {
-                owner: InternedString(&*m.owner),
-                name: InternedString(&*m.name),
-            }) {
-                results[i] = Some(m);
-            }
-        });
-
-    Ok(results)
+    Ok(mod_ids.iter().map(|&id| mod_index.find(id)).collect())
 }
 
 pub async fn get_one_from_mod_index<'a>(
     mod_index: &'a ModIndexReadGuard,
     mod_id: ModId<'_>,
 ) -> Result<Option<&'a ArchivedModRef<'a>>> {
-    let log = slog_scope::logger();
-
-    debug!(log, "Getting one mod from mod index");
-
-    let m = mod_index.mods().map(|(_, m)| m).find(|m| {
-        mod_id
-            == ModId {
-                owner: InternedString(&*m.owner),
-                name: InternedString(&*m.name),
-            }
-    });
-
-    Ok(m)
+    Ok(mod_index.find(mod_id))
 }
 
 #[cfg(test)]
 mod tests {
-    use manderrow_types::mods::ArchivedModRef;
+    use manderrow_types::mods::{ArchivedModRef, ModId};
 
     use crate::{
         mod_index::ModIndexReadGuard,
@@ -547,6 +519,96 @@ mod tests {
 
                 let mods = super::query_mod_index(&mod_index, "", &[]).unwrap();
                 assert_eq!(mods.len(), mod_count);
+            });
+    }
+
+    #[test]
+    fn planning_the_most_downloaded_mods() {
+        use manderrow_resolver::{Choices, Request};
+        use manderrow_types::mods::ModIdBuf;
+
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("unable to build tokio runtime")
+            .block_on(async {
+                let reqwest = Reqwest(reqwest::Client::new());
+                super::fetch_mod_index(None, &reqwest, "lethal-company", true, None)
+                    .await
+                    .unwrap();
+
+                let mod_index = super::read_mod_index("lethal-company").await.unwrap();
+                let by_downloads = super::query_mod_index(
+                    &mod_index,
+                    "",
+                    &[SortOption {
+                        column: super::SortColumn::Downloads,
+                        descending: true,
+                    }],
+                )
+                .unwrap();
+                let requests = by_downloads
+                    .iter()
+                    .map(|&(position, _)| mod_index.get(position))
+                    .filter(|m| {
+                        !m.is_deprecated && !m.categories.iter().any(|c| &**c == "Modpacks")
+                    })
+                    .map(|m| ModIdBuf::new(&m.owner, &m.name))
+                    .filter(|id| id.as_id() != super::BEP_IN_EX_PACK)
+                    .take(200)
+                    .map(|id| Request::Install { id, version: None })
+                    .collect::<Vec<_>>();
+
+                let start = std::time::Instant::now();
+                let plan = manderrow_resolver::plan(&*mod_index, &[], &requests, &Choices::new());
+                let elapsed = start.elapsed();
+                let broken = plan
+                    .problems
+                    .iter()
+                    .filter(|p| p.problem.severity() == manderrow_resolver::Severity::Warning)
+                    .map(|p| &p.problem.id)
+                    .collect::<std::collections::BTreeSet<_>>();
+                eprintln!(
+                    "planned {} changes, with {} mods that may not work, in {elapsed:?}",
+                    plan.changes.len(),
+                    broken.len(),
+                );
+                assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
+                assert!(plan.changes.len() >= requests.len());
+                let again = manderrow_resolver::plan(&*mod_index, &[], &requests, &Choices::new());
+                assert_eq!(plan, again, "a plan is the same every time");
+            });
+    }
+
+    #[test]
+    fn mod_index_finding() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("unable to build tokio runtime")
+            .block_on(async {
+                let reqwest = Reqwest(reqwest::Client::new());
+                super::fetch_mod_index(None, &reqwest, "lethal-company", true, None)
+                    .await
+                    .unwrap();
+
+                let mod_index = super::read_mod_index("lethal-company").await.unwrap();
+
+                for (_, m) in mod_index.mods() {
+                    let id = ModId {
+                        owner: (&*m.owner).into(),
+                        name: (&*m.name).into(),
+                    };
+                    let found = mod_index
+                        .find(id)
+                        .unwrap_or_else(|| panic!("{id} not found"));
+                    assert_eq!((&*found.owner, &*found.name), (&*m.owner, &*m.name));
+                }
+                let missing = ModId {
+                    owner: "Nobody".into(),
+                    name: "Nothing".into(),
+                };
+                assert!(mod_index.find(missing).is_none());
             });
     }
 

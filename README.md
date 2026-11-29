@@ -124,6 +124,19 @@ A setting is a field of `Settings` in `src/settings/mod.rs`, with its section, d
 
 A new bridge file is added to the list of bridges in `crates/qml-gen/src/lib.rs`, which both the build and `just gen` read, and to `src/qt/mod.rs`. A singleton that receives events is created as the app starts, in `Main.qml`, so that none are sent before it subscribes.
 
+### Mod management
+
+A profile keeps each mod in folders named for it, `Owner-Name`: its plugins in `mods`, its patchers in `patchers`, and, while it's disabled, both in `disabled` instead, where BepInEx doesn't look. Its manifest, `manderrow_mod.json` in its plugins folder, records its version, its dependencies, whether the user installed it or it was installed for a mod that depends on it, and whether it's from the mod index or a file. The mods share the profile's `config`. A package's files are placed by the rules that r2modman and Gale place them by, which packages are made for (`src/profiles/layout.rs`).
+
+Changes to a profile's mods are planned before they're made:
+
+- `crates/resolver` plans them, without touching any files, from the mods installed, the game's mod index, and what's asked: a dependency on `Owner-Name-1.2.3` is on `^1.2.3`, which a newer version installed already may suit. A plan says what would change and why, which mods would be left depending on mods that are removed or disabled, which mods others would need incompatible versions of, and what would be wrong with the mods afterwards. What the user chooses for its mods, like keeping one as it is, is planned in again. Its tests run in a second, without Qt: `cargo test -p manderrow-resolver`.
+- `src/profiles/changes.rs` applies a plan, unless planning it again decides differently, as when the profile changed since it was shown. It stages the packages in the profile's `.staging` folder, then moves them into place by renames that it journals first, so that a change is made whole or not at all, even if the app stops partway, after which the next read, change, or launch of the profile finishes or undoes it (`src/profiles/transaction.rs`). Only one change is made to a profile at a time.
+
+QML plans changes with `Profile`'s `planInstall`, `planInstallFile`, `planUpdate`, `planRemove`, `planEnable`, and `planDisable`, which return a `ModPlan`, whose `choose` makes a new plan with a choice for one of its mods, and whose `apply` makes it. An installed `Mod`'s `problems` are what's wrong with the mods it depends on, and `Profile.findProblems` finds the mods that the mod index no longer lists as installed, or lists as deprecated. `Profile.installMod` and `uninstallMod` apply their plans without asking, but never remove mods that the user didn't ask to.
+
+In the UI, every change to a profile's mods goes through the `Planner` of its mod list (`src/qml/views/modlist/`): a plan that only does what was asked is applied at once, and any other is shown in a `PlanDialog`, with a `PlanRow` for each mod it involves, where the user can switch off the changes they didn't ask for, remove or disable the mods depending on those removed or disabled along with them, and pick the version of a mod that others need different versions of. `ModText` words mods' problems and changes for both the list and the dialog, and `ToggleSwitch` (`src/qml/widgets/`) is the on/off switch that mods are enabled and disabled with.
+
 ## Contributing
 
 This project is under rapid active development, and is not yet in release. If you wish you help, there are todo lists in the issues tab, or if you are interested in getting in contact, you can friend me on Discord `@emperor_of_bluegaria`.

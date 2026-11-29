@@ -2,7 +2,6 @@
 #![feature(error_generic_member_access)]
 #![feature(exit_status_error)]
 #![feature(extend_one)]
-#![feature(map_try_insert)]
 #![feature(os_string_truncate)]
 #![feature(panic_backtrace_config)]
 #![feature(type_alias_impl_trait)]

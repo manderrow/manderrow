@@ -19,11 +19,10 @@ use bytes::{Bytes, BytesMut};
 use fs4::tokio::AsyncFileExt;
 use index::{ArchivedIndex, ArchivedIndexEntryV1, Index, IndexEntryRef, IndexEntryV1, IndexPath};
 use manderrow_paths::cache_dir;
-use slog::{debug, trace, warn};
+use slog::{debug, trace};
 use crate::app::AppHandle;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use trie_rs::TrieBuilder;
 use walkdir::WalkDir;
 use zip::{result::ZipError, ZipArchive};
 
@@ -564,10 +563,6 @@ impl StagedPackage<'_, '_> {
         assert_eq!(temp_dir.path(), self.source.path());
     }
 
-    pub fn path(&self) -> &Path {
-        self.source.path()
-    }
-
     /// Finishes installing the package by moving the staging directory into place,
     pub async fn apply(self, log: &slog::Logger) -> anyhow::Result<ReplaceTransaction> {
         let transaction = replace(self.target, self.source.path()).await?;
@@ -913,8 +908,6 @@ pub async fn prepare_install_zip<'a>(
     target: &'a Path,
     task_id: Option<tasks::Id>,
 ) -> anyhow::Result<TempDir> {
-    let cache = cache.map(|c| c.with_suffix(".zip"));
-
     let target_parent = target
         .parent()
         .context("Target must not be a filesystem root")?;
@@ -925,25 +918,51 @@ pub async fn prepare_install_zip<'a>(
 
     let temp_dir = tempfile::tempdir_in(target_parent)?;
 
-    match fetch_resource(app, log, reqwest, title, url, cache, task_id).await? {
-        FetchedResource::Bytes(bytes) => {
-            tokio::task::block_in_place(|| {
-                let mut archive = ZipArchive::new(std::io::Cursor::new(bytes))?;
-                archive.extract(temp_dir.path())?;
-                Ok::<_, ZipError>(())
-            })?;
-        }
-        FetchedResource::File(path) => {
-            tokio::task::block_in_place(|| {
-                let mut archive =
-                    ZipArchive::new(std::io::BufReader::new(std::fs::File::open(&path)?))?;
-                archive.extract(temp_dir.path())?;
-                Ok::<_, ZipError>(())
-            })?;
-        }
-    }
+    download_zip(
+        app,
+        log,
+        reqwest,
+        title,
+        url,
+        cache,
+        temp_dir.path(),
+        task_id,
+    )
+    .await?;
 
     Ok(temp_dir)
+}
+
+/// Downloads a zip file from `url` and extracts it into the directory `dir`.
+pub async fn download_zip(
+    app: Option<&AppHandle>,
+    log: &slog::Logger,
+    reqwest: &Reqwest,
+    title: String,
+    url: &str,
+    cache: Option<CacheOptions<'_>>,
+    dir: &Path,
+    task_id: Option<tasks::Id>,
+) -> anyhow::Result<()> {
+    let cache = cache.map(|c| c.with_suffix(".zip"));
+    match fetch_resource(app, log, reqwest, title, url, cache, task_id).await? {
+        FetchedResource::Bytes(bytes) => {
+            tokio::task::block_in_place(|| extract_zip(std::io::Cursor::new(bytes), dir))?;
+        }
+        FetchedResource::File(path) => {
+            tokio::task::block_in_place(|| extract_zip_file(&path, dir))?;
+        }
+    }
+    Ok(())
+}
+
+/// Extracts the zip file at `path` into the directory `dir`. It blocks.
+pub fn extract_zip_file(path: &Path, dir: &Path) -> Result<(), ZipError> {
+    extract_zip(std::io::BufReader::new(std::fs::File::open(path)?), dir)
+}
+
+fn extract_zip(reader: impl std::io::Read + std::io::Seek, dir: &Path) -> Result<(), ZipError> {
+    ZipArchive::new(reader)?.extract(dir)
 }
 
 /// Downloads a zip file from `url` and installs it into the `target` directory.
@@ -982,8 +1001,27 @@ pub async fn install_folder<'a, 'b>(
         .await
         .context("Failed to create target directory")?;
 
+    stage_package(log, source, Some(target)).await?;
+
+    Ok(StagedPackage {
+        target,
+        source: StagedPackageSource::Path(source),
+    })
+}
+
+/// Prepares the extracted package in `source` to replace the package installed at `installed`,
+/// if there is one: indexes the files that came with it, so that the changes made to them can be
+/// told later, and carries over the changes made to the one installed. Neither is moved.
+pub async fn stage_package(
+    log: &slog::Logger,
+    source: &Path,
+    installed: Option<&Path>,
+) -> anyhow::Result<()> {
     generate_package_index(log, source).await?;
 
+    let Some(target) = installed else {
+        return Ok(());
+    };
     let mut changes = Vec::new();
     let changes = match scan_installed_package_for_changes(log, target, &mut changes).await {
         Ok(()) => Some(changes),
@@ -1027,20 +1065,7 @@ pub async fn install_folder<'a, 'b>(
         }
     }
 
-    Ok(StagedPackage {
-        target,
-        source: StagedPackageSource::Path(source),
-    })
-}
-
-pub async fn create_dir_if_not_exists(path: &Path) -> anyhow::Result<()> {
-    match tokio::fs::create_dir(path).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => {
-            Err(anyhow::Error::from(e).context(format!("Failed to create directory at {path:?}")))
-        }
-    }
+    Ok(())
 }
 
 /// Downloads a file from `url` and installs it at the `target` path.
@@ -1082,81 +1107,26 @@ pub async fn install_file<'a>(
     Ok(())
 }
 
-pub async fn uninstall_package<'a>(
-    log: &slog::Logger,
-    path: &'a Path,
-    keep_changes: bool,
-) -> anyhow::Result<()> {
-    if keep_changes {
-        if !tokio::fs::try_exists(path).await? {
-            warn!(
-                log,
-                "attempted to uninstall a package that does not exist at {path:?}"
-            );
-            return Ok(());
+/// Copies what's in the directory `from` into the directory `to`, but for what's there already.
+pub async fn merge_absent(log: &slog::Logger, from: &Path, to: &Path) -> Result<()> {
+    let mut iter = WalkDir::new(from).min_depth(1).into_iter();
+    while let Some(entry) = iter.next() {
+        let entry = entry?;
+        let target = to.join(entry.path().strip_prefix(from)?);
+        match tokio::fs::symlink_metadata(&target).await {
+            Ok(_) => continue,
+            Err(e) if e.is_not_found() => {}
+            Err(e) => return Err(e.into()),
         }
-        let mut changes = TrieBuilder::new();
-        struct ExtendByFn<F>(F);
-        impl<F, I> Extend<I> for ExtendByFn<F>
-        where
-            F: FnMut(I),
-        {
-            fn extend<T: IntoIterator<Item = I>>(&mut self, iter: T) {
-                iter.into_iter().for_each(&mut self.0);
-            }
+        if entry.file_type().is_dir() {
+            merge_paths(log, entry.path(), &target).await?;
+            iter.skip_current_dir();
+        } else {
+            tokio::fs::copy(entry.path(), &target)
+                .await
+                .with_context(|| format!("Failed to copy {:?} to {target:?}", entry.path()))?;
         }
-        scan_installed_package_for_changes(
-            log,
-            path,
-            &mut ExtendByFn(|(path, status): (PathBuf, _)| {
-                if !matches!(status, Status::Deleted) {
-                    changes.insert(path.components().map(|c| c.as_os_str().to_owned()));
-                }
-            }),
-        )
-        .await?;
-        let changes = changes.build();
-
-        debug!(log, "Changes: {changes:?}");
-
-        let mut iter = WalkDir::new(path).into_iter();
-        while let Some(r) = iter.next() {
-            let e = r?;
-            #[derive(Clone, Copy)]
-            struct Discard;
-            impl<A> FromIterator<A> for Discard {
-                fn from_iter<T: IntoIterator<Item = A>>(iter: T) -> Self {
-                    iter.into_iter().for_each(|_| {});
-                    Self
-                }
-            }
-            // TODO: avoid cloning and collecting
-            if changes
-                .predictive_search::<Discard, _>(
-                    e.path()
-                        .components()
-                        .map(|c| c.as_os_str().to_owned())
-                        .collect::<Vec<_>>(),
-                )
-                .next()
-                .is_none()
-            {
-                if e.file_type().is_dir() {
-                    debug!(log, "Removing directory tree at {:?}", e.path());
-                    tokio::fs::remove_dir_all(e.path()).await?;
-                    iter.skip_current_dir();
-                } else {
-                    debug!(log, "Removing file at {:?}", e.path());
-                    tokio::fs::remove_file(e.path()).await?;
-                }
-            }
-        }
-    } else {
-        tokio::fs::remove_dir_all(path).await?;
     }
-
-    debug!(log, "Uninstalled package from {path:?}");
-
     Ok(())
 }
 

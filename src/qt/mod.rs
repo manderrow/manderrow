@@ -19,6 +19,7 @@ mod native_unix;
 mod native_win32;
 mod object_list;
 mod outbox;
+mod plans;
 mod profiles;
 mod rich_text;
 mod settings;

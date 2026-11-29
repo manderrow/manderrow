@@ -1,16 +1,23 @@
+use std::hash::BuildHasher;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hashbrown::hash_table::{Entry, HashTable};
+use hashbrown::DefaultHashBuilder;
 use rkyv::util::AlignedVec;
 use rkyv::vec::ArchivedVec;
 
-use manderrow_types::mods::ArchivedModRef;
+use manderrow_types::mods::{ArchivedModRef, ModId};
 
 /// A game's mod index, in the chunks that Thunderstore serves it in. It can't be changed once it's
 /// created, only replaced, so what is worked out from it holds for as long as its id is the same.
 pub struct MemoryModIndex {
     id: u64,
     chunks: Vec<MemoryModIndexChunk>,
+    /// The position of each mod, by the hash of its owner and name, which is looked up in the
+    /// chunks rather than copied.
+    positions: HashTable<ModPosition>,
+    hasher: DefaultHashBuilder,
 }
 
 /// Where a mod is in a [`MemoryModIndex`].
@@ -23,10 +30,48 @@ pub struct ModPosition {
 impl MemoryModIndex {
     pub fn new(chunks: Vec<MemoryModIndexChunk>) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-        Self {
+        let mut index = Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             chunks,
+            positions: HashTable::new(),
+            hasher: DefaultHashBuilder::default(),
+        };
+        let positions = index
+            .mods()
+            .map(|(position, m)| (position, index.hash(&m.owner, &m.name)))
+            .collect::<Vec<_>>();
+        let mut table = HashTable::with_capacity(positions.len());
+        for (position, hash) in positions {
+            let m = index.get(position);
+            let rehash = |&position: &ModPosition| {
+                let m = index.get(position);
+                index.hash(&m.owner, &m.name)
+            };
+            let same = |&other: &ModPosition| {
+                let other = index.get(other);
+                *other.owner == *m.owner && *other.name == *m.name
+            };
+            // a mod listed twice is found where it's listed first
+            if let Entry::Vacant(entry) = table.entry(hash, same, rehash) {
+                entry.insert(position);
+            }
         }
+        index.positions = table;
+        index
+    }
+
+    fn hash(&self, owner: &str, name: &str) -> u64 {
+        self.hasher.hash_one((owner, name))
+    }
+
+    /// The mod with an id, or `None` if it isn't listed.
+    pub fn find(&self, id: ModId<'_>) -> Option<&ArchivedModRef<'_>> {
+        let (owner, name) = (&*id.owner, &*id.name);
+        let position = self.positions.find(self.hash(owner, name), |&position| {
+            let m = self.get(position);
+            &*m.owner == owner && &*m.name == name
+        })?;
+        Some(self.get(*position))
     }
 
     /// Identifies this index among all that have been created.

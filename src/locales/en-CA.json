@@ -107,7 +107,12 @@
     "import_model": {
       "import_title": "Import Modlist",
       "preview_title": "Preview Mods",
-      "thunderstore_code_label": "Thunderstore Code"
+      "thunderstore_code_label": "Thunderstore Code",
+      "import_btn": "Import",
+      "mods_heading": "Mods",
+      "files_heading": "Files",
+      "unlisted_mod": "Not on Thunderstore",
+      "unlisted_msg": "Some of its mods aren't on Thunderstore any more, so it can't be imported."
     },
 
     "sidebar": {
@@ -177,7 +182,73 @@
       "change_version_btn": "Change Version",
       "select_version_label": "Select Version",
       "search_version_placeholder": "Search version",
-      "uninstall_btn": "Uninstall"
+      "uninstall_btn": "Uninstall",
+
+      "enable_tooltip": "Enable",
+      "disable_tooltip": "Disable",
+
+      "install_file_btn": "Install from File",
+      "install_file_title": "Install from File",
+      "install_file_msg": "Installs a mod from the zip file of a Thunderstore package. You can also drop one onto the list of installed mods.",
+      "install_file_path_label": "Package",
+      "install_file_browse_btn": "Browse",
+      "install_file_owner_label": "Author",
+      "install_file_owner_msg": "Packages don't say who made them. Letters, digits, and underscores only.",
+      "install_file_filter": "Thunderstore packages (*.zip)"
+    },
+
+    "plan": {
+      "title": "Review Changes",
+      "subtitle": "These changes reach beyond the mods you picked. Check them before they're made.",
+      "stale_msg": "The mods changed while this was planned. These are the changes needed now.",
+      "skipped_title": "These can't be done:",
+      "no_changes_msg": "There's nothing to change.",
+      "change_count_single": "{{ count }} change",
+      "change_count_plural": "{{ count }} changes",
+      "download_size": "{{ size }} to download",
+      "apply_btn": "Apply Changes",
+
+      "kind": {
+        "install": "Install",
+        "remove": "Remove",
+        "upgrade": "Update",
+        "downgrade": "Downgrade",
+        "reinstall": "Reinstall",
+        "enable": "Enable",
+        "disable": "Disable",
+        "adopt": "Keep Installed"
+      },
+      "cause": {
+        "requested": "As you asked",
+        "required_by": "Needed by {{ mods }}",
+        "unused": "No mod needs it any more",
+        "dependent": "Depends on {{ mods }}",
+        "compatible_with": "To work with {{ mods }}"
+      },
+      "dependent_remove_msg": "Depends on {{ mods }}, which will be removed",
+      "dependent_disable_msg": "Depends on {{ mods }}, which will be disabled",
+      "kept_msg": "Left as it is",
+      "dropped_msg": "Left as it is, for the choices you made",
+      "unchanged_msg": "Unchanged",
+
+      "apply_change_tooltip": "Make this change",
+      "follow_remove_tooltip": "Remove it too",
+      "follow_disable_tooltip": "Disable it too",
+
+      "conflict_msg": "Mods need different versions of this one. Pick the version to use:",
+      "conflict_suits": "Works with {{ mods }}",
+      "conflict_breaks": "Breaks {{ mods }}",
+      "more_mods": "{{ count }} more"
+    },
+
+    "problems": {
+      "missing_dependency": "Needs {{ dependency }} {{ version }}, which is missing",
+      "disabled_dependency": "Needs {{ dependency }}, which is disabled",
+      "incompatible_dependency": "Needs {{ dependency }} {{ version }}, not {{ installed }}",
+      "unlisted_mod": "No longer on Thunderstore",
+      "unlisted_version": "Version {{ version }} is no longer on Thunderstore",
+      "unlisted_yanked": "Version {{ version }} was taken down; the latest is {{ latest }}",
+      "deprecated": "Deprecated by its author"
     },
     "online": {
       "no_mods": "No mods found.",

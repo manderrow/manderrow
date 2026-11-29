@@ -214,6 +214,16 @@ QtObject {
         readonly property string preview_title: I18n.t("profile.import_model.preview_title")
         /// "Thunderstore Code"
         readonly property string thunderstore_code_label: I18n.t("profile.import_model.thunderstore_code_label")
+        /// "Import"
+        readonly property string import_btn: I18n.t("profile.import_model.import_btn")
+        /// "Mods"
+        readonly property string mods_heading: I18n.t("profile.import_model.mods_heading")
+        /// "Files"
+        readonly property string files_heading: I18n.t("profile.import_model.files_heading")
+        /// "Not on Thunderstore"
+        readonly property string unlisted_mod: I18n.t("profile.import_model.unlisted_mod")
+        /// "Some of its mods aren't on Thunderstore any more, so it can't be imported."
+        readonly property string unlisted_msg: I18n.t("profile.import_model.unlisted_msg")
     }
 
     component StringsProfileSidebar: QtObject {
@@ -332,6 +342,154 @@ QtObject {
         readonly property string search_version_placeholder: I18n.t("modlist.installed.search_version_placeholder")
         /// "Uninstall"
         readonly property string uninstall_btn: I18n.t("modlist.installed.uninstall_btn")
+        /// "Enable"
+        readonly property string enable_tooltip: I18n.t("modlist.installed.enable_tooltip")
+        /// "Disable"
+        readonly property string disable_tooltip: I18n.t("modlist.installed.disable_tooltip")
+        /// "Install from File"
+        readonly property string install_file_btn: I18n.t("modlist.installed.install_file_btn")
+        /// "Install from File"
+        readonly property string install_file_title: I18n.t("modlist.installed.install_file_title")
+        /// "Installs a mod from the zip file of a Thunderstore package. You can also drop one onto the list of installed mods."
+        readonly property string install_file_msg: I18n.t("modlist.installed.install_file_msg")
+        /// "Package"
+        readonly property string install_file_path_label: I18n.t("modlist.installed.install_file_path_label")
+        /// "Browse"
+        readonly property string install_file_browse_btn: I18n.t("modlist.installed.install_file_browse_btn")
+        /// "Author"
+        readonly property string install_file_owner_label: I18n.t("modlist.installed.install_file_owner_label")
+        /// "Packages don't say who made them. Letters, digits, and underscores only."
+        readonly property string install_file_owner_msg: I18n.t("modlist.installed.install_file_owner_msg")
+        /// "Thunderstore packages (*.zip)"
+        readonly property string install_file_filter: I18n.t("modlist.installed.install_file_filter")
+    }
+
+    component StringsModlistPlanKind: QtObject {
+        /// "Install"
+        readonly property string install: I18n.t("modlist.plan.kind.install")
+        /// "Remove"
+        readonly property string remove: I18n.t("modlist.plan.kind.remove")
+        /// "Update"
+        readonly property string upgrade: I18n.t("modlist.plan.kind.upgrade")
+        /// "Downgrade"
+        readonly property string downgrade: I18n.t("modlist.plan.kind.downgrade")
+        /// "Reinstall"
+        readonly property string reinstall: I18n.t("modlist.plan.kind.reinstall")
+        /// "Enable"
+        readonly property string enable: I18n.t("modlist.plan.kind.enable")
+        /// "Disable"
+        readonly property string disable: I18n.t("modlist.plan.kind.disable")
+        /// "Keep Installed"
+        readonly property string adopt: I18n.t("modlist.plan.kind.adopt")
+    }
+
+    component StringsModlistPlanCause: QtObject {
+        /// "As you asked"
+        readonly property string requested: I18n.t("modlist.plan.cause.requested")
+        /// "Needed by {{ mods }}"
+        function required_by(mods: var): string {
+            return I18n.t("modlist.plan.cause.required_by", { mods: mods });
+        }
+        /// "No mod needs it any more"
+        readonly property string unused: I18n.t("modlist.plan.cause.unused")
+        /// "Depends on {{ mods }}"
+        function dependent(mods: var): string {
+            return I18n.t("modlist.plan.cause.dependent", { mods: mods });
+        }
+        /// "To work with {{ mods }}"
+        function compatible_with(mods: var): string {
+            return I18n.t("modlist.plan.cause.compatible_with", { mods: mods });
+        }
+    }
+
+    component StringsModlistPlan: QtObject {
+        /// "Review Changes"
+        readonly property string title: I18n.t("modlist.plan.title")
+        /// "These changes reach beyond the mods you picked. Check them before they're made."
+        readonly property string subtitle: I18n.t("modlist.plan.subtitle")
+        /// "The mods changed while this was planned. These are the changes needed now."
+        readonly property string stale_msg: I18n.t("modlist.plan.stale_msg")
+        /// "These can't be done:"
+        readonly property string skipped_title: I18n.t("modlist.plan.skipped_title")
+        /// "There's nothing to change."
+        readonly property string no_changes_msg: I18n.t("modlist.plan.no_changes_msg")
+        /// "{{ count }} change"
+        function change_count_single(count: var): string {
+            return I18n.t("modlist.plan.change_count_single", { count: count });
+        }
+        /// "{{ count }} changes"
+        function change_count_plural(count: var): string {
+            return I18n.t("modlist.plan.change_count_plural", { count: count });
+        }
+        /// "{{ size }} to download"
+        function download_size(size: var): string {
+            return I18n.t("modlist.plan.download_size", { size: size });
+        }
+        /// "Apply Changes"
+        readonly property string apply_btn: I18n.t("modlist.plan.apply_btn")
+        readonly property StringsModlistPlanKind kind: StringsModlistPlanKind {}
+        readonly property StringsModlistPlanCause cause: StringsModlistPlanCause {}
+        /// "Depends on {{ mods }}, which will be removed"
+        function dependent_remove_msg(mods: var): string {
+            return I18n.t("modlist.plan.dependent_remove_msg", { mods: mods });
+        }
+        /// "Depends on {{ mods }}, which will be disabled"
+        function dependent_disable_msg(mods: var): string {
+            return I18n.t("modlist.plan.dependent_disable_msg", { mods: mods });
+        }
+        /// "Left as it is"
+        readonly property string kept_msg: I18n.t("modlist.plan.kept_msg")
+        /// "Left as it is, for the choices you made"
+        readonly property string dropped_msg: I18n.t("modlist.plan.dropped_msg")
+        /// "Unchanged"
+        readonly property string unchanged_msg: I18n.t("modlist.plan.unchanged_msg")
+        /// "Make this change"
+        readonly property string apply_change_tooltip: I18n.t("modlist.plan.apply_change_tooltip")
+        /// "Remove it too"
+        readonly property string follow_remove_tooltip: I18n.t("modlist.plan.follow_remove_tooltip")
+        /// "Disable it too"
+        readonly property string follow_disable_tooltip: I18n.t("modlist.plan.follow_disable_tooltip")
+        /// "Mods need different versions of this one. Pick the version to use:"
+        readonly property string conflict_msg: I18n.t("modlist.plan.conflict_msg")
+        /// "Works with {{ mods }}"
+        function conflict_suits(mods: var): string {
+            return I18n.t("modlist.plan.conflict_suits", { mods: mods });
+        }
+        /// "Breaks {{ mods }}"
+        function conflict_breaks(mods: var): string {
+            return I18n.t("modlist.plan.conflict_breaks", { mods: mods });
+        }
+        /// "{{ count }} more"
+        function more_mods(count: var): string {
+            return I18n.t("modlist.plan.more_mods", { count: count });
+        }
+    }
+
+    component StringsModlistProblems: QtObject {
+        /// "Needs {{ dependency }} {{ version }}, which is missing"
+        function missing_dependency(dependency: var, version: var): string {
+            return I18n.t("modlist.problems.missing_dependency", { dependency: dependency, version: version });
+        }
+        /// "Needs {{ dependency }}, which is disabled"
+        function disabled_dependency(dependency: var): string {
+            return I18n.t("modlist.problems.disabled_dependency", { dependency: dependency });
+        }
+        /// "Needs {{ dependency }} {{ version }}, not {{ installed }}"
+        function incompatible_dependency(dependency: var, version: var, installed: var): string {
+            return I18n.t("modlist.problems.incompatible_dependency", { dependency: dependency, version: version, installed: installed });
+        }
+        /// "No longer on Thunderstore"
+        readonly property string unlisted_mod: I18n.t("modlist.problems.unlisted_mod")
+        /// "Version {{ version }} is no longer on Thunderstore"
+        function unlisted_version(version: var): string {
+            return I18n.t("modlist.problems.unlisted_version", { version: version });
+        }
+        /// "Version {{ version }} was taken down; the latest is {{ latest }}"
+        function unlisted_yanked(version: var, latest: var): string {
+            return I18n.t("modlist.problems.unlisted_yanked", { version: version, latest: latest });
+        }
+        /// "Deprecated by its author"
+        readonly property string deprecated: I18n.t("modlist.problems.deprecated")
     }
 
     component StringsModlistOnline: QtObject {
@@ -371,6 +529,8 @@ QtObject {
             return I18n.t("modlist.discovered_msg", { count: count });
         }
         readonly property StringsModlistInstalled installed: StringsModlistInstalled {}
+        readonly property StringsModlistPlan plan: StringsModlistPlan {}
+        readonly property StringsModlistProblems problems: StringsModlistProblems {}
         readonly property StringsModlistOnline online: StringsModlistOnline {}
         readonly property StringsModlistModview modview: StringsModlistModview {}
         readonly property StringsModlistSearch search: StringsModlistSearch {}

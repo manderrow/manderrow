@@ -88,6 +88,8 @@ MultistageModal {
 
             property var modal
             property Modpack modpack: null
+            /// Whether all of its mods are in the mod index, as they must be to be imported.
+            readonly property bool importable: modpack !== null && modpack.mods.every(object => (object as ModpackMod).listed)
 
             spacing: 0
 
@@ -146,8 +148,16 @@ MultistageModal {
                         font.pixelSize: Theme.rem
                     }
 
+                    Notice {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 0.5 * Theme.rem
+                        visible: page.modpack !== null && !page.importable
+                        tone: "warn"
+                        text: Strings.profile.import_model.unlisted_msg
+                    }
+
                     Heading {
-                        text: "Mods"
+                        text: Strings.profile.import_model.mods_heading
                     }
                     Repeater {
                         model: page.modpack ? page.modpack.mods : []
@@ -163,6 +173,26 @@ MultistageModal {
                             Item_ {
                                 textFormat: Text.PlainText
                                 text: `${modEntry.modelData.name} v${modEntry.modelData.version} by ${modEntry.modelData.owner}`
+                                color: modEntry.modelData.listed ? Theme.neutral05 : Theme.neutral30
+                            }
+                            // a mod that can't be imported
+                            Row {
+                                visible: !modEntry.modelData.listed
+                                Layout.alignment: Qt.AlignRight
+                                spacing: 0.3 * Theme.rem
+
+                                Icon {
+                                    name: "triangle-alert"
+                                    size: 0.9 * Theme.rem
+                                    color: Theme.warn5
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: Strings.profile.import_model.unlisted_mod
+                                    color: Theme.lighten(Theme.warn5, Theme.dark ? 10 : -15)
+                                    font.family: Theme.font
+                                    font.pixelSize: 0.9 * Theme.rem
+                                }
                             }
                             ProgressBar {
                                 visible: modEntry.task !== null
@@ -174,7 +204,7 @@ MultistageModal {
                     }
 
                     Heading {
-                        text: "Files"
+                        text: Strings.profile.import_model.files_heading
                     }
                     Repeater {
                         model: page.modpack ? page.modpack.files : []
@@ -196,8 +226,9 @@ MultistageModal {
                     Layout.fillWidth: true
                 }
                 AsyncButton {
-                    text: "Import"
+                    text: Strings.profile.import_model.import_btn
                     progressMode: "task"
+                    btn.enabled: !busy && page.importable
                     action: showTask => {
                         const importing = page.modpack.importInto(dialog.profileId ?? "");
                         showTask(Tasks.get(importing.taskId));

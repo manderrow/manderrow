@@ -79,6 +79,23 @@ QtObject {
         return Qt.hsla(color.hslHue, color.hslSaturation, Math.max(0, Math.min(1, color.hslLightness + delta / 100)), color.a);
     }
 
+    /// The color of a tone, which badges and notices are tinted with: "neutral", "primary", "ok",
+    /// "warn", or "danger".
+    function tone(name: string): color {
+        switch (name) {
+        case "primary":
+            return primary50;
+        case "ok":
+            return ok5;
+        case "warn":
+            return warn5;
+        case "danger":
+            return danger5;
+        default:
+            return neutral50;
+        }
+    }
+
     readonly property color comp: "#ec9d0c"
 
     readonly property color neutral05: dark ? hsl(211, 20, 95) : hsl(214, 28, 5)
